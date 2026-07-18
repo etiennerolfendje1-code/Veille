@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Veille — caméra de surveillance</title>
+
+<!-- PWA : installation sur l'écran d'accueil -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#04070a">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Veille">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+<style>
+  :root{
+    --bg:#04070a;
+    --panel:rgba(10,20,14,0.72);
+    --line:#1f4a2c;
+    --line-soft:rgba(51,255,133,0.15);
+    --text:#d6ffe0;
+    --dim:#5c9a72;
+    --accent:#33ff85;
+    --accent-dim:#1f6b3d;
+    --danger:#ff4d4d;
+    --radius:14px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    background:
+      radial-gradient(circle at 20% 10%, #06170c 0%, transparent 45%),
+      radial-gradient(circle at 80% 90%, #051009 0%, transparent 40%),
+      var(--bg);
+    color:var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    min-height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:16px;
+  }
+  .card{
+    width:100%;
+    max-width:460px;
+    background:var(--panel);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border:1px solid var(--line-soft);
+    border-radius:var(--radius);
+    box-shadow:0 20px 60px rgba(0,0,0,0.5), 0 0 0 1px rgba(51,255,133,0.04);
+    overflow:hidden;
+  }
+  header{
+    padding:16px 20px;
+    border-bottom:1px solid var(--line-soft);
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  header .title{ font-size:12px; letter-spacing:.16em; text-transform:uppercase; color:var(--dim); font-weight:600; }
+  header .status{ font-size:11px; letter-spacing:.06em; color:var(--dim); display:flex; align-items:center; gap:6px; }
+  .body{ padding:20px; }
+  .choice{ display:grid; gap:10px; }
+  button{
+    font-family:inherit;
+    background:rgba(255,255,255,0.03);
+    border:1px solid var(--line-soft);
+    color:var(--text);
+    padding:13px 16px;
+    font-size:13px;
+    cursor:pointer;
+    border-radius:10px;
+    transition: all .18s ease;
+    width:100%;
+  }
+  button:hover{ border-color:var(--accent); background:rgba(51,255,133,0.06); }
+  button:active{ transform:scale(0.98); }
+  button.primary{
+    background:linear-gradient(135deg,#33ff85,#17c964);
+    border-color:transparent;
+    color:#001206;
+    font-weight:700;
+    text-align:center;
+  }
+  button.primary:hover{ filter:brightness(1.08); }
+  button:disabled{ opacity:.35; cursor:default; transform:none; }
+  button.icon-btn{ width:auto; padding:9px 12px; font-size:16px; }
+  button small{ display:block; color:var(--dim); font-weight:400; margin-top:3px; font-size:11px; }
+  button.primary small{ color:#001206; opacity:.75; }
+  .btn-row{ display:flex; gap:8px; }
+  .btn-row button{ flex:1; }
+  input, select{
+    font-family:inherit;
+    background:rgba(0,0,0,0.4);
+    border:1px solid var(--line-soft);
+    color:var(--text);
+    padding:11px 13px;
+    font-size:14px;
+    width:100%;
+    border-radius:10px;
+  }
+  input:focus, select:focus{ outline:none; border-color:var(--accent); }
+  .label{ font-size:10.5px; color:var(--dim); letter-spacing:.1em; text-transform:uppercase; margin-bottom:6px; font-weight:600; }
+  .field{ margin-bottom:14px; }
+  video{
+    width:100%; aspect-ratio:16/9; object-fit:cover;
+    background:#000; display:block; border-radius:10px;
+    border:1px solid var(--line-soft);
+  }
+  video.mirror{ transform:scaleX(-1); }
+  .video-wrap{ position:relative; }
+  .video-wrap .overlay-stats{
+    position:absolute; top:8px; left:8px; right:8px;
+    display:flex; flex-wrap:wrap; gap:6px;
+    font-size:10px; color:var(--accent);
+    pointer-events:none;
+  }
+  .overlay-stats span{
+    background:rgba(0,0,0,0.55); padding:3px 7px; border-radius:5px;
+    border:1px solid var(--line-soft);
+  }
+  .video-controls{
+    position:absolute; bottom:8px; right:8px; display:flex; gap:6px;
+  }
+  .video-controls button{
+    width:34px; height:34px; padding:0; font-size:15px;
+    background:rgba(0,0,0,0.55); border-color:var(--line-soft);
+  }
+  .stack{ display:grid; gap:14px; }
+  .row{ display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); }
+  .dot{ width:7px; height:7px; border-radius:50%; background:var(--dim); flex-shrink:0; }
+  .dot.ok{ background:var(--accent); box-shadow:0 0 8px var(--accent); }
+  .dot.warn{ background:#e8b93d; animation: pulse 1.3s infinite; }
+  .dot.err{ background:var(--danger); }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:.3;} }
+  .foot{ padding:12px 20px; border-top:1px solid var(--line-soft); display:flex; justify-content:space-between; align-items:center; }
+  .foot button.link{
+    background:none; border:none; color:var(--dim); width:auto;
+    font-size:11px; text-decoration:underline; cursor:pointer; padding:0;
+  }
+  .note{ font-size:11px; color:var(--dim); line-height:1.6; }
+  .error-box{
+    background:rgba(255,77,77,0.08); border:1px solid rgba(255,77,77,0.35);
+    color:#ff9999; padding:10px 12px; border-radius:8px; font-size:12px; line-height:1.5;
+  }
+  .grid2{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .toast-stack{
+    position:fixed; bottom:20px; left:50%; transform:translateX(-50%);
+    display:flex; flex-direction:column; gap:8px; z-index:999; width:calc(100% - 32px); max-width:420px;
+  }
+  .toast{
+    background:rgba(10,20,14,0.95); border:1px solid var(--line-soft);
+    color:var(--text); padding:10px 14px; border-radius:10px; font-size:12.5px;
+    box-shadow:0 8px 24px rgba(0,0,0,0.4);
+    animation: slideUp .25s ease;
+  }
+  .toast.err{ border-color:rgba(255,77,77,0.5); color:#ff9999; }
+  .toast.ok{ border-color:var(--accent); }
+  @keyframes slideUp{ from{opacity:0; transform:translateY(10px);} to{opacity:1; transform:translateY(0);} }
+  .switch-row{ display:flex; align-items:center; justify-content:space-between; font-size:12px; color:var(--text); }
+  .switch{ position:relative; width:38px; height:22px; }
+  .switch input{ display:none; }
+  .switch span{
+    position:absolute; inset:0; background:rgba(255,255,255,0.1);
+    border-radius:22px; transition:.2s; cursor:pointer;
+  }
+  .switch span::before{
+    content:''; position:absolute; width:16px; height:16px; left:3px; top:3px;
+    background:#fff; border-radius:50%; transition:.2s;
+  }
+  .switch input:checked + span{ background:var(--accent-dim); }
+  .switch input:checked + span::before{ transform:translateX(16px); background:var(--accent); }
+</style>
+</head>
+<body>
+
+<div class="card" id="app"></div>
+<div class="toast-stack" id="toasts"></div>
+
+<script>
+/* =========================================================
+   VEILLE — Caméra de surveillance P2P (WebRTC + Socket.io)
+   Fichier unique, organisé en modules commentés.
+   ========================================================= */
+
+/* ---------- ÉTAT GLOBAL ---------- */
+const state = {
+  socket: null,
+  pc: null,
+  localStream: null,
+  role: null,           // 'sender' | 'viewer'
+  room: null,
+  serverUrl: null,
+  connectStart: null,
+  statsTimer: null,
+  reconnectAttempts: 0,
+  maxReconnectAttempts: 5,
+  recorder: null,
+  recordedChunks: [],
+  facingMode: 'user',
+};
+
+const ICE_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+  ]
+};
+
+const RESOLUTIONS = {
+  '480p': { width: 854, height: 480 },
+  '720p': { width: 1280, height: 720 },
+  '1080p': { width: 1920, height: 1080 },
+  '4k': { width: 3840, height: 2160 }
+};
+
+/* ---------- MODULE : UI / RENDU ---------- */
+const UI = {
+  app: document.getElementById('app'),
+  render(html){ this.app.innerHTML = html; },
+  header(title, statusHtml){
+    return `<header><span class="title">${title}</span><span class="status">${statusHtml}</span></header>`;
+  },
+  statusDot(kind, text){
+    return `<span class="dot ${kind}" id="statusDot"></span><span id="statusText">${text}</span>`;
+  },
+  setStatus(kind, text){
+    const dot = document.getElementById('statusDot');
+    const txt = document.getElementById('statusText');
+    if(dot) dot.className = 'dot ' + kind;
+    if(txt) txt.textContent = text;
+  }
+};
+
+/* ---------- MODULE : NOTIFICATIONS (toasts + vibration) ---------- */
+const Notify = {
+  toast(msg, kind = 'info', duration = 3500){
+    const el = document.createElement('div');
+    el.className = 'toast' + (kind === 'error' ? ' err' : kind === 'success' ? ' ok' : '');
+    el.textContent = msg;
+    document.getElementById('toasts').appendChild(el);
+    setTimeout(() => el.remove(), duration);
+  },
+  vibrate(pattern = 80){
+    if(navigator.vibrate) navigator.vibrate(pattern);
+  }
+};
+
+/* ---------- MODULE : DIAGNOSTICS DE COMPATIBILITÉ ---------- */
+const Diagnostics = {
+  check(){
+    const issues = [];
+    const isSecure = location.protocol === 'https:' || ['localhost','127.0.0.1'].includes(location.hostname);
+    if(!isSecure){
+      issues.push("Ce site n'est pas en HTTPS : la caméra sera bloquée par le navigateur (sauf en localhost). Héberge le client en HTTPS.");
+    }
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      issues.push("Ce navigateur ne supporte pas l'accès caméra (getUserMedia indisponible).");
+    }
+    if(!window.RTCPeerConnection){
+      issues.push("Ce navigateur ne supporte pas WebRTC.");
+    }
+    if(typeof io === 'undefined'){
+      issues.push("La librairie Socket.io n'a pas pu être chargée (vérifie ta connexion internet).");
+    }
+    return issues;
+  }
+};
+
+/* ---------- MODULE : SIGNALISATION (Socket.io) ---------- */
+const Signaling = {
+  connect(serverUrl){
+    return new Promise((resolve, reject) => {
+      try{
+        state.socket = io(serverUrl, { transports: ['websocket','polling'], reconnection: false, timeout: 6000 });
+      }catch(e){ return reject(new Error('URL de serveur invalide.')); }
+
+      const timer = setTimeout(() => reject(new Error('Le serveur ne répond pas (délai dépassé).')), 7000);
+
+      state.socket.on('connect', () => { clearTimeout(timer); resolve(); });
+      state.socket.on('connect_error', (err) => { clearTimeout(timer); reject(new Error('Connexion au serveur impossible : ' + err.message)); });
+    });
+  },
+  join(room, role, pin){
+    return new Promise((resolve, reject) => {
+      state.socket.emit('join', { room, role, pin }, (res) => {
+        if(res?.ok) resolve(); else reject(new Error(res?.error || 'Impossible de rejoindre la room.'));
+      });
+    });
+  },
+  onPeerJoined(cb){ state.socket.on('peer-joined', cb); },
+  onPeerLeft(cb){ state.socket.on('peer-left', cb); },
+  onSignal(cb){ state.socket.on('signal', cb); },
+  send(payload){ state.socket?.emit('signal', payload); },
+  disconnect(){ state.socket?.emit('leave'); state.socket?.disconnect(); state.socket = null; }
+};
+
+/* ---------- MODULE : WEBRTC ---------- */
+const WebRTCModule = {
+  create(){
+    const pc = new RTCPeerConnection(ICE_CONFIG);
+    pc.oniceconnectionstatechange = () => Stats.onIceStateChange(pc.iceConnectionState);
+    pc.onconnectionstatechange = () => ConnectionManager.onStateChange(pc.connectionState);
+    return pc;
+  },
+  async createOfferAndSend(pc){
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    Signaling.send({ type: 'offer', sdp: pc.localDescription });
+  },
+  async createAnswerAndSend(pc){
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    Signaling.send({ type: 'answer', sdp: pc.localDescription });
+  },
+  async handleSignal(pc, payload){
+    if(payload.type === 'offer'){
+      await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+      await this.createAnswerAndSend(pc);
+    } else if(payload.type === 'answer'){
+      await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+    } else if(payload.type === 'ice'){
+      try{ await pc.addIceCandidate(new RTCIceCandidate(payload.candidate)); }catch(e){ /* candidat tardif, sans gravité */ }
+    }
+  }
+};
+
+/* ---------- MODULE : GESTION DE CONNEXION + RECONNEXION AUTO ---------- */
+const ConnectionManager = {
+  onStateChange(connState){
+    if(connState === 'connected'){
+      state.connectStart = Date.now();
+      state.reconnectAttempts = 0;
+      UI.setStatus('ok', 'Connecté');
+      Notify.toast('Connexion établie', 'success');
+      Notify.vibrate([60,40,60]);
+      Stats.start();
+    }
+    if(connState === 'disconnected' || connState === 'failed'){
+      UI.setStatus('warn', 'Connexion perdue — tentative de reconnexion…');
+      Stats.stop();
+      this.attemptReconnect();
+    }
+    if(connState === 'closed'){
+      Stats.stop();
+    }
+  },
+  async attemptReconnect(){
+    if(state.reconnectAttempts >= state.maxReconnectAttempts){
+      UI.setStatus('err', 'Reconnexion impossible — relance manuellement.');
+      Notify.toast('Échec de la reconnexion automatique', 'error');
+      return;
+    }
+    state.reconnectAttempts++;
+    const delay = Math.min(1500 * state.reconnectAttempts, 8000);
+    Notify.toast(`Reconnexion (essai ${state.reconnectAttempts}/${state.maxReconnectAttempts})…`);
+    setTimeout(async () => {
+      try{
+        if(!state.pc || state.pc.connectionState === 'closed') return;
+        if(state.role === 'sender'){
+          await WebRTCModule.createOfferAndSend(state.pc);
+        }
+        // le viewer attend simplement une nouvelle offre du sender
+      }catch(e){ /* on retentera au prochain cycle */ }
+    }, delay);
+  }
+};
+
+/* ---------- MODULE : STATISTIQUES EN DIRECT ---------- */
+const Stats = {
+  start(){
+    this.stop();
+    state.statsTimer = setInterval(() => this.update(), 1000);
+  },
+  stop(){
+    if(state.statsTimer) clearInterval(state.statsTimer);
+    state.statsTimer = null;
+  },
+  onIceStateChange(iceState){
+    const el = document.getElementById('iceState');
+    if(el) el.textContent = 'ICE: ' + iceState;
+  },
+  async update(){
+    if(!state.pc) return;
+    const stats = await state.pc.getStats();
+    let bitrate = 0, fps = 0, resolution = '';
+    stats.forEach(report => {
+      if(report.type === 'inbound-rtp' && report.kind === 'video'){
+        fps = report.framesPerSecond || 0;
+        if(report._lastBytes !== undefined){
+          bitrate = Math.round((report.bytesReceived - report._lastBytes) * 8 / 1000);
+        }
+      }
+      if(report.type === 'outbound-rtp' && report.kind === 'video'){
+        fps = report.framesPerSecond || fps;
+      }
+      if(report.type === 'track' && report.frameWidth){
+        resolution = `${report.frameWidth}x${report.frameHeight}`;
+      }
+    });
+    const duration = state.connectStart ? Math.floor((Date.now() - state.connectStart) / 1000) : 0;
+    const mm = String(Math.floor(duration / 60)).padStart(2,'0');
+    const ss = String(duration % 60).padStart(2,'0');
+
+    const box = document.getElementById('overlayStats');
+    if(box){
+      box.innerHTML = `
+        <span id="iceState">ICE: ${state.pc.iceConnectionState}</span>
+        <span>${mm}:${ss}</span>
+        ${resolution ? `<span>${resolution}</span>` : ''}
+        ${fps ? `<span>${Math.round(fps)} fps</span>` : ''}
+      `;
+    }
+  }
+};
+
+/* ---------- MODULE : APPAREILS (caméra / micro) ---------- */
+const Devices = {
+  async list(){
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    return {
+      cameras: devices.filter(d => d.kind === 'videoinput'),
+      mics: devices.filter(d => d.kind === 'audioinput')
+    };
+  },
+  async getStream(constraints){
+    return navigator.mediaDevices.getUserMedia(constraints);
+  }
+};
+
+/* =========================================================
+   ÉCRANS
+   ========================================================= */
+
+function renderHome(){
+  const issues = Diagnostics.check();
+  UI.render(`
+    ${UI.header('Veille', UI.statusDot(issues.length ? 'err' : 'ok', issues.length ? 'problème détecté' : 'prêt'))}
+    <div class="body stack">
+      ${issues.length ? `<div class="error-box">${issues.join('<br><br>')}</div>` : ''}
+      <div class="field">
+        <div class="label">Adresse du serveur de signalisation</div>
+        <input id="serverUrlInput" placeholder="https://ton-serveur.exemple.com" value="${state.serverUrl || ''}">
+      </div>
+      <div class="choice">
+        <button class="primary" onclick="goToSetup('sender')">
+          Diffuser depuis cet appareil
+          <small>à faire sur le PC dans la chambre</small>
+        </button>
+        <button onclick="goToSetup('viewer')">
+          Regarder le flux
+          <small>à faire depuis le téléphone</small>
+        </button>
+      </div>
+    </div>
+    <div class="foot"><span class="note">Le flux vidéo passe directement entre les deux appareils (WebRTC). Le serveur ne fait que les présenter l'un à l'autre.</span></div>
+  `);
+}
+
+function goToSetup(role){
+  const url = document.getElementById('serverUrlInput').value.trim();
+  if(!url){ Notify.toast('Indique l\'adresse du serveur de signalisation', 'error'); return; }
+  state.serverUrl = url;
+  state.role = role;
+  role === 'sender' ? renderSenderSetup() : renderViewerSetup();
+}
+
+/* ---------- ÉCRAN ÉMETTEUR : réglages avant diffusion ---------- */
+async function renderSenderSetup(){
+  let cams = [], mics = [];
+  try{
+    const tmp = await Devices.getStream({ video:true, audio:true });
+    tmp.getTracks().forEach(t => t.stop()); // juste pour débloquer les labels des périphériques
+    const d = await Devices.list();
+    cams = d.cameras; mics = d.mics;
+  }catch(e){
+    Notify.toast("Impossible d'accéder à la caméra/micro : " + e.message, 'error');
+  }
+
+  UI.render(`
+    ${UI.header('Diffusion', 'réglages')}
+    <div class="body stack">
+      <div class="field">
+        <div class="label">Code de la caméra</div>
+        <input id="roomInput" placeholder="ex: chambre1" maxlength="20">
+      </div>
+      <div class="field">
+        <div class="label">Code PIN (optionnel)</div>
+        <input id="pinInput" placeholder="4 chiffres, laisse vide si inutile" maxlength="8">
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <div class="label">Caméra</div>
+          <select id="camSelect">${cams.map(c => `<option value="${c.deviceId}">${c.label || 'Caméra'}</option>`).join('') || '<option>Aucune détectée</option>'}</select>
+        </div>
+        <div class="field">
+          <div class="label">Résolution</div>
+          <select id="resSelect">
+            <option value="480p">480p</option>
+            <option value="720p" selected>720p</option>
+            <option value="1080p">1080p</option>
+            <option value="4k">4K (si supporté)</option>
+          </select>
+        </div>
+      </div>
+      <div class="switch-row">
+        <span>Micro activé</span>
+        <label class="switch"><input type="checkbox" id="micToggle" checked><span></span></label>
+      </div>
+      <button class="primary" onclick="startSender()">Démarrer la diffusion</button>
+    </div>
+    <div class="foot"><button class="link" onclick="renderHome()">Retour</button></div>
+  `);
+}
+
+async function startSender(){
+  const room = document.getElementById('roomInput').value.trim();
+  const pin = document.getElementById('pinInput').value.trim() || null;
+  const camId = document.getElementById('camSelect').value;
+  const res = RESOLUTIONS[document.getElementById('resSelect').value];
+  const micOn = document.getElementById('micToggle').checked;
+
+  if(!room){ Notify.toast('Choisis un code de caméra', 'error'); return; }
+  state.room = room;
+
+  UI.render(`
+    ${UI.header('Diffusion', UI.statusDot('warn','connexion au serveur…'))}
+    <div class="body stack">
+      <div class="video-wrap">
+        <video id="localVideo" autoplay muted playsinline class="mirror"></video>
+        <div class="overlay-stats" id="overlayStats"></div>
+        <div class="video-controls">
+          <button class="icon-btn" title="Miroir" onclick="toggleMirror()">⇋</button>
+          <button class="icon-btn" title="Plein écran" onclick="toggleFullscreen('localVideo')">⛶</button>
+          <button class="icon-btn" title="Capture d'écran" onclick="takeScreenshot('localVideo')">📷</button>
+        </div>
+      </div>
+      <div class="row" id="statusRow">${UI.statusDot('warn','Connexion…')}</div>
+    </div>
+    <div class="foot"><button class="link" onclick="stopAll()">Arrêter</button></div>
+  `);
+
+  try{
+    state.localStream = await Devices.getStream({
+      video: { deviceId: camId ? { exact: camId } : undefined, width: res.width, height: res.height },
+      audio: micOn
+    });
+  }catch(e){
+    UI.setStatus('err', "Caméra refusée ou indisponible : " + e.message);
+    Notify.toast('Accès caméra refusé', 'error');
+    return;
+  }
+  document.getElementById('localVideo').srcObject = state.localStream;
+
+  try{
+    await Signaling.connect(state.serverUrl);
+  }catch(e){
+    UI.setStatus('err', e.message);
+    Notify.toast(e.message, 'error');
+    return;
+  }
+
+  try{
+    await Signaling.join(room, 'sender', pin);
+  }catch(e){
+    UI.setStatus('err', e.message);
+    Notify.toast(e.message, 'error');
+    return;
+  }
+
+  UI.setStatus('warn', 'En attente du téléphone…');
+
+  state.pc = WebRTCModule.create();
+  state.localStream.getTracks().forEach(t => state.pc.addTrack(t, state.localStream));
+  state.pc.onicecandidate = (e) => { if(e.candidate) Signaling.send({ type:'ice', candidate: e.candidate }); };
+
+  Signaling.onPeerJoined(async ({ role }) => {
+    if(role === 'viewer') await WebRTCModule.createOfferAndSend(state.pc);
+  });
+  Signaling.onSignal((payload) => WebRTCModule.handleSignal(state.pc, payload));
+  Signaling.onPeerLeft(({ role }) => {
+    if(role === 'viewer') UI.setStatus('warn', 'Téléphone déconnecté — en attente…');
+  });
+}
+
+/* ---------- ÉCRAN SPECTATEUR ---------- */
+function renderViewerSetup(){
+  UI.render(`
+    ${UI.header('Regarder', 'réglages')}
+    <div class="body stack">
+      <div class="field">
+        <div class="label">Code de la caméra</div>
+        <input id="roomInput" placeholder="ex: chambre1" maxlength="20">
+      </div>
+      <div class="field">
+        <div class="label">Code PIN (si demandé)</div>
+        <input id="pinInput" placeholder="laisse vide si aucun" maxlength="8">
+      </div>
+      <button class="primary" onclick="startViewer()">Se connecter</button>
+    </div>
+    <div class="foot"><button class="link" onclick="renderHome()">Retour</button></div>
+  `);
+}
+
+async function startViewer(){
+  const room = document.getElementById('roomInput').value.trim();
+  const pin = document.getElementById('pinInput').value.trim() || null;
+  if(!room){ Notify.toast('Indique le code de la caméra', 'error'); return; }
+  state.room = room;
+
+  UI.render(`
+    ${UI.header('Flux', UI.statusDot('warn','connexion…'))}
+    <div class="body stack">
+      <div class="video-wrap">
+        <video id="remoteVideo" autoplay playsinline></video>
+        <div class="overlay-stats" id="overlayStats"></div>
+        <div class="video-controls">
+          <button class="icon-btn" title="Plein écran" onclick="toggleFullscreen('remoteVideo')">⛶</button>
+          <button class="icon-btn" title="Capture d'écran" onclick="takeScreenshot('remoteVideo')">📷</button>
+          <button class="icon-btn" title="Enregistrer" id="recBtn" onclick="toggleRecording()">⏺</button>
+        </div>
+      </div>
+      <div class="switch-row">
+        <span>Son</span>
+        <label class="switch"><input type="checkbox" id="soundToggle" checked onchange="toggleSound(this.checked)"><span></span></label>
+      </div>
+      <input type="range" id="volumeSlider" min="0" max="1" step="0.05" value="1" oninput="setVolume(this.value)">
+    </div>
+    <div class="foot"><button class="link" onclick="stopAll()">Quitter</button></div>
+  `);
+
+  try{
+    await Signaling.connect(state.serverUrl);
+  }catch(e){
+    UI.setStatus('err', e.message); Notify.toast(e.message, 'error'); return;
+  }
+  try{
+    await Signaling.join(room, 'viewer', pin);
+  }catch(e){
+    UI.setStatus('err', e.message); Notify.toast(e.message, 'error'); return;
+  }
+
+  UI.setStatus('warn', 'Recherche de la caméra…');
+
+  state.pc = WebRTCModule.create();
+  state.pc.ontrack = (e) => { document.getElementById('remoteVideo').srcObject = e.streams[0]; };
+  state.pc.onicecandidate = (e) => { if(e.candidate) Signaling.send({ type:'ice', candidate: e.candidate }); };
+
+  Signaling.onSignal((payload) => WebRTCModule.handleSignal(state.pc, payload));
+  Signaling.onPeerLeft(({ role }) => {
+    if(role === 'sender') UI.setStatus('warn', 'Caméra déconnectée…');
+  });
+
+  // signale sa présence si le sender rejoint après coup
+  Signaling.send({ type: 'ready' });
+}
+
+/* ---------- CONTRÔLES VIDÉO ---------- */
+function toggleMirror(){
+  document.getElementById('localVideo')?.classList.toggle('mirror');
+}
+function toggleFullscreen(id){
+  const v = document.getElementById(id);
+  if(!v) return;
+  if(document.fullscreenElement) document.exitFullscreen();
+  else v.requestFullscreen?.();
+}
+function takeScreenshot(id){
+  const v = document.getElementById(id);
+  if(!v || !v.videoWidth) { Notify.toast('Vidéo pas encore prête', 'error'); return; }
+  const canvas = document.createElement('canvas');
+  canvas.width = v.videoWidth; canvas.height = v.videoHeight;
+  canvas.getContext('2d').drawImage(v, 0, 0);
+  const a = document.createElement('a');
+  a.download = `veille-${Date.now()}.png`;
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+  Notify.toast('Capture enregistrée', 'success');
+}
+function toggleSound(on){
+  const v = document.getElementById('remoteVideo');
+  if(v) v.muted = !on;
+}
+function setVolume(val){
+  const v = document.getElementById('remoteVideo');
+  if(v) v.volume = parseFloat(val);
+}
+function toggleRecording(){
+  const v = document.getElementById('remoteVideo');
+  const btn = document.getElementById('recBtn');
+  if(!state.recorder || state.recorder.state === 'inactive'){
+    if(!v.srcObject) { Notify.toast('Pas encore de flux à enregistrer', 'error'); return; }
+    state.recordedChunks = [];
+    state.recorder = new MediaRecorder(v.srcObject);
+    state.recorder.ondataavailable = (e) => { if(e.data.size) state.recordedChunks.push(e.data); };
+    state.recorder.onstop = () => {
+      const blob = new Blob(state.recordedChunks, { type: 'video/webm' });
+      const a = document.createElement('a');
+      a.download = `veille-${Date.now()}.webm`;
+      a.href = URL.createObjectURL(blob);
+      a.click();
+      Notify.toast('Enregistrement sauvegardé', 'success');
+    };
+    state.recorder.start();
+    btn.style.color = 'var(--danger)';
+    Notify.toast('Enregistrement démarré');
+  } else {
+    state.recorder.stop();
+    btn.style.color = '';
+  }
+}
+
+/* ---------- NETTOYAGE ---------- */
+function stopAll(){
+  Stats.stop();
+  if(state.pc) state.pc.close();
+  if(state.localStream) state.localStream.getTracks().forEach(t => t.stop());
+  Signaling.disconnect();
+  Object.assign(state, {
+    pc:null, localStream:null, role:null, room:null,
+    connectStart:null, reconnectAttempts:0, recorder:null, recordedChunks:[]
+  });
+  renderHome();
+}
+
+renderHome();
+
+/* Enregistrement du service worker — active l'installation en PWA */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('service-worker.js').catch(() => { /* pas bloquant si ça échoue */ });
+  });
+}
+</script>
+</body>
+</html>
